@@ -1,0 +1,30 @@
+package me.starford.fluxmusic
+
+data class Track(val id: String, val title: String, val artist: String, val album: String,
+    val uri: String, val durationMs: Long = 0, val addedAt: Long = System.currentTimeMillis())
+data class Playlist(val id: String, val name: String, val trackIds: List<String> = emptyList())
+data class PlayEvent(val trackId: String, val title: String, val artist: String, val at: Long)
+
+enum class Tab { Home, Explore, Library, Stats, Search }
+enum class PlayerLayout { Classic, Compact, Minimal, Vinyl, Immersive }
+enum class AppTheme { Black, White, Blue, Midnight, Sunset }
+enum class Accent { ElectricBlue, Cyan, Violet, Coral, Lime, Amber }
+
+data class Prefs(
+    val theme: AppTheme = AppTheme.Blue,
+    val accent: Accent = Accent.ElectricBlue,
+    val layout: PlayerLayout = PlayerLayout.Classic,
+    val fontScale: Float = 1f,
+    val cornerRadius: Int = 24,
+    val glass: Boolean = true,
+    val showLyricsLine: Boolean = true,
+    val showQualityBadge: Boolean = true,
+    val automix: Boolean = false,
+    val crossfadeSec: Int = 0,
+    val playbackSpeed: Float = 1f,
+    val sleepTimerMin: Int = 0,
+    val eqPreset: String = "Flat",
+    val gridLibrary: Boolean = false,
+    val compactRows: Boolean = false,
+    val profileName: String = "Flux Listener",
+)

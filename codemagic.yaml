@@ -1,0 +1,13 @@
+workflows:
+  fluxmusic-android:
+    name: FluxMusic Android APK
+    instance_type: linux_x2
+    environment:
+      java: 17
+    scripts:
+      - name: Build debug APK
+        script: |
+          yes | sdkmanager "platforms;android-35" "build-tools;35.0.0" || true
+          ./gradlew assembleDebug --stacktrace
+    artifacts:
+      - app/build/outputs/apk/**/*.apk
