@@ -65,6 +65,7 @@ fun FluxApp() {
     var tab by remember { mutableStateOf(Tab.Home) }
     var showSettings by remember { mutableStateOf(false) }
     var showPlayer by remember { mutableStateOf(false) }
+    var route by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
 
@@ -75,7 +76,7 @@ fun FluxApp() {
     var history by remember { mutableStateOf(restored?.history ?: emptyList()) }
     var searches by remember { mutableStateOf(restored?.searches ?: emptyList()) }
 
-    val player = remember { ExoPlayer.Builder(ctx).build() }
+    val player = remember { PlayerHolder.get(ctx) }
     var current by remember { mutableStateOf<Track?>(null) }
     var queue by remember { mutableStateOf<List<Track>>(emptyList()) }
     var playing by remember { mutableStateOf(false) }
@@ -84,14 +85,17 @@ fun FluxApp() {
     var shuffle by remember { mutableStateOf(false) }
     var repeat by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) { onDispose { player.release() } }
+    
     LaunchedEffect(current, playing) {
         while (true) { position = player.currentPosition.coerceAtLeast(0)
             duration = player.duration.takeIf { it > 0 } ?: (current?.durationMs ?: 0)
             playing = player.isPlaying; delay(500) }
     }
     fun persist() { store.savePrefs(prefs); store.saveLibrary(tracks, liked, playlists, history, searches) }
-    fun updatePrefs(p: Prefs) { prefs = p; store.savePrefs(p); player.setPlaybackSpeed(p.playbackSpeed) }
+    fun updatePrefs(p: Prefs) { prefs = p; store.savePrefs(p); player.setPlaybackSpeed(p.playbackSpeed); applyEq(player, p.eqPreset) }
+    LaunchedEffect(prefs.sleepTimerMin) {
+        if (prefs.sleepTimerMin > 0) { delay(prefs.sleepTimerMin * 60000L); player.pause(); notice = "Sleep timer paused playback" }
+    }
 
     val scope = rememberCoroutineScope()
     fun play(track: Track, from: List<Track> = tracks) {
@@ -171,8 +175,8 @@ fun FluxApp() {
                         listOf(Tab.Home to Icons.Filled.Home, Tab.Explore to Icons.Filled.Explore,
                             Tab.Library to Icons.Filled.LibraryMusic, Tab.Stats to Icons.Filled.BarChart,
                             Tab.Search to Icons.Filled.Search).forEach { (t, icon) ->
-                            NavigationBarItem(selected = tab == t && !showSettings, onClick = { tab = t; showSettings = false },
-                                icon = { Icon(icon, t.name) }, label = { Text(t.name) })
+                            NavigationBarItem(selected = tab == t && !showSettings, onClick = { tab = t; showSettings = false; route = null },
+                                icon = { Icon(icon, t.name) }, label = { if (prefs.tabLabels) Text(t.name) })
                         }
                     }
                 }
@@ -188,7 +192,36 @@ fun FluxApp() {
                         onLike = { liked = if (liked.contains(current!!.id)) liked - current!!.id else liked + current!!.id; persist() },
                         onShuffle = { shuffle = !shuffle; player.shuffleModeEnabled = shuffle },
                         onRepeat = { repeat = !repeat; player.repeatMode = if (repeat) ExoPlayer.REPEAT_MODE_ALL else ExoPlayer.REPEAT_MODE_OFF },
-                        queue = queue, onQueuePlay = { play(it, queue) })
+                        queue = queue, onQueuePlay = { play(it, queue) },
+                        onLyrics = { route = "lyrics"; showPlayer = false },
+                        onArtist = { route = "artist:" + current!!.artist; showPlayer = false },
+                        onAlbum = { if (current!!.album.isNotBlank()) { route = "album:" + current!!.album; showPlayer = false } },
+                        onDownload = {
+                            notice = "Downloading…"
+                            scope.launch { runCatching { Streaming.download(ctx, prefs.addonUrl, current!!, prefs.downloadQuality) }
+                                .onSuccess { d -> tracks = (tracks + d).distinctBy { it.id }; persist(); notice = "Downloaded for offline" }
+                                .onFailure { notice = "Download failed: ${it.message}" } }
+                        })
+                    route == "lyrics" && current != null -> LyricsScreen(current!!, position, prefs, accent,
+                        onBack = { route = null }, onSeek = { player.seekTo(it) })
+                    route == "wrapped" -> WrappedStory(history, tracks, prefs, accent) { route = null }
+                    route == "podcasts" -> PodcastsScreen(prefs, accent, { route = null }) { t, q -> play(t, q) }
+                    route == "history" -> HistoryScreen(history, tracks, liked, prefs, accent, { route = null },
+                        { t, q -> play(t, q) }, { t -> liked = if (liked.contains(t.id)) liked - t.id else liked + t.id; persist() })
+                    route == "liked" -> CollectionScreen("Liked Songs", tracks.filter { liked.contains(it.id) }, liked, prefs, accent,
+                        "Like a song and it lives here.", { route = null }, { t, q -> play(t, q) },
+                        { t -> liked = liked - t.id; persist() })
+                    route == "downloads" -> CollectionScreen("Downloads", tracks.filter { it.id.startsWith("download:") }, liked, prefs, accent,
+                        "Download from the player and it plays offline here.", { route = null }, { t, q -> play(t, q) },
+                        { t -> liked = if (liked.contains(t.id)) liked - t.id else liked + t.id; persist() })
+                    route?.startsWith("artist:") == true -> ArtistAlbumScreen("artist", route!!.removePrefix("artist:"),
+                        tracks, liked, prefs, accent, { route = null }, { t, q -> play(t, q) },
+                        { t -> liked = if (liked.contains(t.id)) liked - t.id else liked + t.id; persist() },
+                        { q -> query = q; route = null; tab = Tab.Search })
+                    route?.startsWith("album:") == true -> ArtistAlbumScreen("album", route!!.removePrefix("album:"),
+                        tracks, liked, prefs, accent, { route = null }, { t, q -> play(t, q) },
+                        { t -> liked = if (liked.contains(t.id)) liked - t.id else liked + t.id; persist() },
+                        { q -> query = q; route = null; tab = Tab.Search })
                     showSettings -> SettingsScreen(prefs, accent, onPrefs = { updatePrefs(it) },
                         onBack = { showSettings = false },
                         onExport = { backupExport.launch("FluxMusic Backup.json") },
@@ -200,16 +233,18 @@ fun FluxApp() {
                         notice?.let { Text(it, color = accent, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
                         when (tab) {
                             Tab.Home -> HomeScreen(tracks, history, liked, playlists, prefs, accent,
-                                onPlay = { play(it) },
+                                onPlay = { play(it) }, onRoute = { route = it },
+                                onPlayList = { t, q -> play(t, q) },
                                 onScan = { permLauncher.launch(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE) },
                                 onImport = { importLauncher.launch(arrayOf("audio/*")) })
                             Tab.Explore -> ExploreScreen(tracks, prefs, accent, onPlay = { play(it) },
-                                onGenre = { q -> query = q; tab = Tab.Search })
+                                onGenre = { q -> query = q; tab = Tab.Search }, onRoute = { route = it })
                             Tab.Library -> LibraryScreen(tracks, liked, playlists, prefs, accent, onPlay = { play(it) },
+                                onRoute = { route = it },
                                 onLike = { t -> liked = if (liked.contains(t.id)) liked - t.id else liked + t.id; persist() },
                                 onNewPlaylist = { name -> playlists = playlists + Playlist(UUID.randomUUID().toString(), name); persist() },
                                 onAddToPlaylist = { pl, t -> playlists = playlists.map { if (it.id == pl.id) it.copy(trackIds = (it.trackIds + t.id).distinct()) else it }; persist(); notice = "Added to ${pl.name}" })
-                            Tab.Stats -> StatsScreen(history, tracks, liked, prefs, accent)
+                            Tab.Stats -> StatsScreen(history, tracks, liked, prefs, accent, onRoute = { route = it })
                             Tab.Search -> SearchScreen(query, { query = it }, tracks, searches, prefs, accent,
                                 onPlay = { t -> if (query.isNotBlank()) { searches = (listOf(query.trim()) + searches).distinct().take(20); persist() }; play(t) },
                                 onRecent = { query = it })
@@ -296,7 +331,9 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
     Text(s, fontWeight = FontWeight.Bold, fontSize = 19.sp, modifier = Modifier.padding(20.dp, 18.dp, 20.dp, 6.dp))
 
 @Composable fun HomeScreen(tracks: List<Track>, history: List<PlayEvent>, liked: Set<String>, playlists: List<Playlist>,
-                        prefs: Prefs, accent: Color, onPlay: (Track) -> Unit, onScan: () -> Unit, onImport: () -> Unit) {
+                        prefs: Prefs, accent: Color, onPlay: (Track) -> Unit,
+                        onRoute: (String) -> Unit = {}, onPlayList: (Track, List<Track>) -> Unit = { t, _ -> onPlay(t) },
+                        onScan: () -> Unit, onImport: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         if (tracks.isEmpty()) item { EmptyState(onScan, onImport, accent) }
         if (history.isNotEmpty()) {
@@ -305,6 +342,28 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
                 tracks.firstOrNull { it.id == h.trackId }?.let { TrackRow(it, prefs, accent, liked.contains(it.id), { onPlay(it) }) }
             }
         }
+        if (history.isNotEmpty()) {
+            item {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp).clickable { onRoute("wrapped") },
+                    shape = RoundedCornerShape(prefs.cornerRadius.dp),
+                    colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = .18f))) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text("FLUXMUSIC WRAPPED", color = accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Your Wrapped is ready", fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                        Text("Top songs, minutes, persona — with music.", fontSize = 13.sp)
+                    }
+                }
+            }
+            val madeForYou = history.mapNotNull { h -> tracks.firstOrNull { it.artist == h.artist } }
+                .distinctBy { it.id }.take(12)
+            item { ShelfRow("Made For You", madeForYou, prefs, accent, onPlayList) }
+            val topPicks = tracks.filter { liked.contains(it.id) }.take(12)
+            item { ShelfRow("Top Picks", topPicks, prefs, accent, onPlayList) { onRoute("liked") } }
+        }
+        item { SectionTitle("Find Your Mood") }
+        item { LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(listOf("Chill","Energy","Focus","Party","Romance","Workout","Sad","Happy")) { m ->
+                FilterChip(selected = false, onClick = { onRoute("artist:" + m + " vibes") }, label = { Text(m) }) } } }
         if (tracks.isNotEmpty()) {
             item { SectionTitle("Recently added") }
             items(tracks.sortedByDescending { it.addedAt }.take(12)) { TrackRow(it, prefs, accent, liked.contains(it.id), { onPlay(it) }) }
@@ -322,17 +381,24 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
     }
 }
 
-@Composable fun ExploreScreen(tracks: List<Track>, prefs: Prefs, accent: Color, onPlay: (Track) -> Unit, onGenre: (String) -> Unit) {
+@Composable fun ExploreScreen(tracks: List<Track>, prefs: Prefs, accent: Color, onPlay: (Track) -> Unit,
+    onGenre: (String) -> Unit, onRoute: (String) -> Unit = {}) {
     LazyColumn(Modifier.fillMaxSize()) {
         item { SectionTitle("Explore") }
         item { LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(listOf("Afrobeats","Amapiano","Chill","Dance","Electronic","Classical","Acoustic","Feel Good")) { g ->
                 FilterChip(selected=false, onClick={ onGenre(g) }, label={ Text(g) }) } } }
+        item { Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { onRoute("podcasts") }, colors = ButtonDefaults.buttonColors(containerColor = accent)) {
+                Icon(Icons.Filled.Podcasts, null); Spacer(Modifier.width(6.dp)); Text("Podcasts") }
+            OutlinedButton(onClick = { onGenre("top hits 2026") }) { Text("Top Charts") }
+            OutlinedButton(onClick = { onGenre("new music friday") }) { Text("New Music") }
+        } }
         item { SectionTitle("Artists you love") }
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(tracks.map { it.artist }.distinct().take(12)) { artist ->
-                    Card(onClick = { onGenre(artist) }, shape = RoundedCornerShape(prefs.cornerRadius.dp),
+                    Card(onClick = { onRoute("artist:" + artist) }, shape = RoundedCornerShape(prefs.cornerRadius.dp),
                         colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = .16f))) {
                         Column(Modifier.padding(18.dp).width(130.dp)) {
                             Icon(Icons.Filled.Person, null, tint = accent); Spacer(Modifier.height(10.dp))
@@ -350,12 +416,23 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
 }
 
 @Composable fun LibraryScreen(tracks: List<Track>, liked: Set<String>, playlists: List<Playlist>, prefs: Prefs, accent: Color,
-                           onPlay: (Track) -> Unit, onLike: (Track) -> Unit, onNewPlaylist: (String) -> Unit,
+                           onPlay: (Track) -> Unit, onRoute: (String) -> Unit = {},
+                           onLike: (Track) -> Unit, onNewPlaylist: (String) -> Unit,
                            onAddToPlaylist: (Playlist, Track) -> Unit) {
     var newName by remember { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<Track?>(null) }
     LazyColumn(Modifier.fillMaxSize()) {
         item { SectionTitle("Library") }
+        item { Column {
+            ActionRow(Icons.Filled.Favorite, "Liked Songs (${liked.size})", accent) { onRoute("liked") }
+            ActionRow(Icons.Filled.Download, "Downloads (${tracks.count { it.id.startsWith("download:") }})", accent) { onRoute("downloads") }
+            ActionRow(Icons.Filled.History, "History", accent) { onRoute("history") }
+            ActionRow(Icons.Filled.Podcasts, "Podcasts", accent) { onRoute("podcasts") }
+            ActionRow(Icons.Filled.Album, "Saved Albums (${tracks.map { it.album }.filter { it.isNotBlank() }.distinct().size})", accent) {
+                tracks.firstOrNull { it.album.isNotBlank() }?.let { onRoute("album:" + it.album) } }
+            ActionRow(Icons.Filled.Person, "Saved Artists (${tracks.map { it.artist }.distinct().size})", accent) {
+                tracks.firstOrNull()?.let { onRoute("artist:" + it.artist) } }
+        } }
         item { Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(newName, { newName = it }, label = { Text("New playlist") }, modifier = Modifier.weight(1f), singleLine = true)
             Spacer(Modifier.width(8.dp))
@@ -389,7 +466,8 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
     }
 }
 
-@Composable fun StatsScreen(history: List<PlayEvent>, tracks: List<Track>, liked: Set<String>, prefs: Prefs, accent: Color) {
+@Composable fun StatsScreen(history: List<PlayEvent>, tracks: List<Track>, liked: Set<String>, prefs: Prefs, accent: Color,
+    onRoute: (String) -> Unit = {}) {
     val topTracks = history.groupBy { it.title }.entries.sortedByDescending { it.value.size }.take(10)
     val topArtists = history.groupBy { it.artist }.entries.sortedByDescending { it.value.size }.take(10)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -399,6 +477,26 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
             StatCard("${tracks.size}", "Songs", accent, prefs, Modifier.weight(1f))
             StatCard("${liked.size}", "Liked", accent, prefs, Modifier.weight(1f))
         } }
+        item { Button(onClick = { onRoute("wrapped") }, modifier = Modifier.padding(horizontal = 20.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = accent)) {
+            Icon(Icons.Filled.AutoAwesome, null); Spacer(Modifier.width(8.dp)); Text("Play Wrapped Story") } }
+        item { SectionTitle("Last 7 days") }
+        item {
+            val dayMs = 86400000L; val today = System.currentTimeMillis() / dayMs
+            val counts = (6 downTo 0).map { d -> history.count { it.at / dayMs == today - d } }
+            val max = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom) {
+                counts.forEach { c -> Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.fillMaxWidth().height((12 + 70 * c / max).dp).clip(RoundedCornerShape(6.dp))
+                        .background(accent.copy(alpha = if (c == 0) .2f else .9f)))
+                    Text("$c", fontSize = 11.sp, color = accent) } }
+            }
+            val streak = run { var n = 0; var d = today
+                while (history.any { it.at / dayMs == d }) { n++; d-- }; n }
+            Text("Streak: $streak day(s) • Minutes: ${history.size * 3}+ • Artists: ${history.map { it.artist }.distinct().size}",
+                Modifier.padding(20.dp, 10.dp), color = accent, fontWeight = FontWeight.SemiBold)
+        }
         item { SectionTitle("Top songs") }
         if (topTracks.isEmpty()) item { Text("Play something and your Wrapped builds itself.", Modifier.padding(horizontal = 20.dp)) }
         itemsIndexed(topTracks) { i, e ->

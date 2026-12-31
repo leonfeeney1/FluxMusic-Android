@@ -61,6 +61,34 @@ object Streaming {
         track.copy(uri = url, quality = when {
             bd > 16 -> "HI-RES ${bd}-BIT"; codec.isNotBlank() -> codec; else -> track.quality })
     }
+    suspend fun health(addon: String): String = withContext(Dispatchers.IO) {
+        runCatching {
+            val o = JSONObject(get("${base(addon)}/manifest.json"))
+            "Online • " + o.optString("name", "Addon") + " " + o.optString("version")
+        }.getOrElse { "Unreachable: ${it.message}" }
+    }
+    suspend fun podcasts(q: String): List<Track> = withContext(Dispatchers.IO) {
+        val json = get("https://itunes.apple.com/search?media=podcast&entity=podcastEpisode&limit=30&term=" +
+            URLEncoder.encode(q, "UTF-8"))
+        val arr = JSONObject(json).optJSONArray("results") ?: JSONArray()
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val url = o.optString("episodeUrl"); if (url.isBlank()) null else Track(
+                id = "podcast:" + o.optLong("trackId"), title = o.optString("trackName", "Episode"),
+                artist = o.optString("collectionName", "Podcast"), album = "Podcast", uri = url,
+                durationMs = o.optLong("trackTimeMillis"), artworkUrl = o.optString("artworkUrl600"),
+                quality = "PODCAST")
+        }
+    }
+    suspend fun download(ctx: android.content.Context, addon: String, track: Track, quality: String): Track =
+        withContext(Dispatchers.IO) {
+            val resolved = resolve(addon, track, quality)
+            val dir = java.io.File(ctx.filesDir, "downloads").apply { mkdirs() }
+            val safe = (track.artist + " - " + track.title).replace(Regex("[^A-Za-z0-9 ._-]"), "_")
+            val out = java.io.File(dir, safe + ".audio")
+            URL(resolved.uri).openStream().use { input -> out.outputStream().use { input.copyTo(it) } }
+            resolved.copy(id = "download:" + track.id.removePrefix("addon:"), uri = out.absolutePath, quality = "DOWNLOADED")
+        }
     suspend fun lyrics(track: Track): List<Pair<Long, String>> = withContext(Dispatchers.IO) {
         runCatching {
             val q = URLEncoder.encode("${track.title} ${track.artist}", "UTF-8")

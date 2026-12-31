@@ -17,6 +17,10 @@ class Store(ctx: Context) {
         put("sleepTimerMin", p.sleepTimerMin); put("eqPreset", p.eqPreset); put("gridLibrary", p.gridLibrary)
         put("compactRows", p.compactRows); put("profileName", p.profileName)
         put("addonUrl", p.addonUrl); put("streamQuality", p.streamQuality); put("cellularStreaming", p.cellularStreaming)
+        put("tabLabels", p.tabLabels); put("fontChoice", p.fontChoice); put("accentIntensity", p.accentIntensity.toDouble())
+        put("playerBackground", p.playerBackground); put("coverMotion", p.coverMotion); put("loudness", p.loudness)
+        put("wifiQuality", p.wifiQuality); put("downloadQuality", p.downloadQuality)
+        put("driveClientId", p.driveClientId); put("autoBackup", p.autoBackup)
     }.toString()).apply()
 
     fun loadPrefs(): Prefs {
@@ -31,7 +35,13 @@ class Store(ctx: Context) {
             eqPreset = o.optString("eqPreset", "Flat"), gridLibrary = o.optBoolean("gridLibrary"),
             compactRows = o.optBoolean("compactRows"), profileName = o.optString("profileName", "Flux Listener"),
             addonUrl = o.optString("addonUrl", "https://bitchord-tidal.vercel.app"),
-            streamQuality = o.optString("streamQuality", "lossless"), cellularStreaming = o.optBoolean("cellularStreaming", true))
+            streamQuality = o.optString("streamQuality", "lossless"), cellularStreaming = o.optBoolean("cellularStreaming", true),
+            tabLabels = o.optBoolean("tabLabels", true), fontChoice = o.optString("fontChoice", "Rounded"),
+            accentIntensity = o.optDouble("accentIntensity", 1.0).toFloat(),
+            playerBackground = o.optString("playerBackground", "Artwork"), coverMotion = o.optBoolean("coverMotion", true),
+            loudness = o.optBoolean("loudness"), wifiQuality = o.optString("wifiQuality", "lossless"),
+            downloadQuality = o.optString("downloadQuality", "lossless"), driveClientId = o.optString("driveClientId"),
+            autoBackup = o.optBoolean("autoBackup", true))
         }.getOrDefault(Prefs())
     }
 

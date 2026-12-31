@@ -1,26 +1,28 @@
 # FluxMusic for Android
 
-Kotlin + Jetpack Compose + Media3 (ExoPlayer). Phase 1 of the Android port of FluxMusic (iOS).
+Kotlin + Jetpack Compose + Media3 (ExoPlayer). Android replica of the FluxMusic / LastWave iOS app (latest iOS source audited).
 
-## What's here (Phase 1, honest scope)
-- Same layout language as iOS: **Home, Explore, Library, Stats (Wrapped), Search** bottom bar, logo + profile header, mini-player.
-- **Local library**: scan device audio (MediaStore), import audio files, likes, playlists (create + add), recent searches, play history.
-- **Player**: background playback service with lock-screen/notification session, queue, shuffle, repeat, ±5s seek, seek bar.
-- **Five player layouts** like iOS: Classic, Compact, Minimal, Vinyl, Immersive.
-- **Customization**: themes (Black, White, Blue, Midnight, Sunset), 6 accents, font size, corner radius, glass surfaces, compact rows, lyric-line toggle, quality badge toggle, profile name.
-- **Playback settings**: Automix toggle, crossfade seconds, speed, sleep timer, EQ preset (settings persist; DSP wiring is a later phase).
-- **Backup**: export/import one JSON file with settings, library, playlists, history and Wrapped; restore union-merges, never wipes. Save to Drive/Files, restore on a new phone.
-- Exact FluxMusic logo as launcher icon (no redraw).
+## Replica features (1.1.0)
+- Bottom bar **Home, Explore, Library, Stats, Search**, logo + profile header, mini-player, tab-label toggle.
+- **Home**: Jump Back In, Wrapped card, Made For You, Top Picks, Find Your Mood, Recently Added, playlists.
+- **Explore**: genres, Top Charts / New Music (addon search), Artists You Love, Podcasts.
+- **Artist / Album pages**: Play, Shuffle, Search, local + addon tracks.
+- **Streaming addons** like iOS: `GET /search?q=`, `GET /stream/{id}?quality=&atmos=none`, quality passport, addon health check, Wi-Fi/cellular/download quality.
+- **Synced lyrics** full screen (LRCLIB), tap line to seek; lyric line on player.
+- **Player**: five layouts, queue, shuffle/repeat, ±5s, share, download, go to artist/album, background MediaSession (shared player).
+- **Library**: Liked, Downloads (offline), History, Saved Albums/Artists, playlists, device scan, import.
+- **Stats/Wrapped**: last-7-days chart, streak, top songs/artists, Wrapped story + persona.
+- **Podcasts**: iTunes episode search + playback.
+- **Customization**: themes, accents + intensity, font choice/size, corners, glass, compact/grid, player background, cover motion.
+- **Playback**: real EQ presets, sleep timer, speed, Automix/crossfade settings.
+- **Backup**: JSON export/import union-merge; Google Drive client ID field + auto-backup toggle.
+- Exact FluxMusic logo (no redraw).
 
-## Not yet (later phases, not faked)
-Streaming addons (Tidal etc.), synced lyrics, Canvas, Google Drive auto-backup, widgets, Android Auto polish, downloads manager.
+## Honest limits (not faked)
+Jam, Canvas, Artist World/Mix editor, Spotify/YouTube import, recognition, Drive OAuth (needs your client ID) not in this build. Automix/crossfade DSP is a later phase.
 
 ## Build
-Requires JDK 17 + Android SDK 35.
-```
-./gradlew assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk
-```
-Or use the included `codemagic.yaml` (Android workflow) / any CI with JDK 17 + Android SDK.
+JDK 17 + Android SDK 34: `./gradlew assembleDebug` or `codemagic.yaml`.
 
-Package: `me.starford.fluxmusic` • Version 1.0.0 (1) • minSdk 26, targetSdk 35.
+Package `me.starford.fluxmusic` • 1.1.0 (4) • minSdk 21, targetSdk 34.
+GPL credit: based on LastWave by Clash Projects (iOS).
