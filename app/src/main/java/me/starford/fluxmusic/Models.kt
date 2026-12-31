@@ -1,7 +1,8 @@
 package me.starford.fluxmusic
 
 data class Track(val id: String, val title: String, val artist: String, val album: String,
-    val uri: String, val durationMs: Long = 0, val addedAt: Long = System.currentTimeMillis())
+    val uri: String, val durationMs: Long = 0, val addedAt: Long = System.currentTimeMillis(),
+    val artworkUrl: String = "", val quality: String = "LOCAL")
 data class Playlist(val id: String, val name: String, val trackIds: List<String> = emptyList())
 data class PlayEvent(val trackId: String, val title: String, val artist: String, val at: Long)
 
@@ -27,4 +28,7 @@ data class Prefs(
     val gridLibrary: Boolean = false,
     val compactRows: Boolean = false,
     val profileName: String = "Flux Listener",
+    val addonUrl: String = "https://bitchord-tidal.vercel.app",
+    val streamQuality: String = "lossless",
+    val cellularStreaming: Boolean = true,
 )

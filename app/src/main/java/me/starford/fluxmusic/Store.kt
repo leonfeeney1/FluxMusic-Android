@@ -16,6 +16,7 @@ class Store(ctx: Context) {
         put("automix", p.automix); put("crossfadeSec", p.crossfadeSec); put("playbackSpeed", p.playbackSpeed.toDouble())
         put("sleepTimerMin", p.sleepTimerMin); put("eqPreset", p.eqPreset); put("gridLibrary", p.gridLibrary)
         put("compactRows", p.compactRows); put("profileName", p.profileName)
+        put("addonUrl", p.addonUrl); put("streamQuality", p.streamQuality); put("cellularStreaming", p.cellularStreaming)
     }.toString()).apply()
 
     fun loadPrefs(): Prefs {
@@ -28,7 +29,9 @@ class Store(ctx: Context) {
             automix = o.optBoolean("automix"), crossfadeSec = o.optInt("crossfadeSec"),
             playbackSpeed = o.optDouble("playbackSpeed", 1.0).toFloat(), sleepTimerMin = o.optInt("sleepTimerMin"),
             eqPreset = o.optString("eqPreset", "Flat"), gridLibrary = o.optBoolean("gridLibrary"),
-            compactRows = o.optBoolean("compactRows"), profileName = o.optString("profileName", "Flux Listener"))
+            compactRows = o.optBoolean("compactRows"), profileName = o.optString("profileName", "Flux Listener"),
+            addonUrl = o.optString("addonUrl", "https://bitchord-tidal.vercel.app"),
+            streamQuality = o.optString("streamQuality", "lossless"), cellularStreaming = o.optBoolean("cellularStreaming", true))
         }.getOrDefault(Prefs())
     }
 
@@ -43,7 +46,7 @@ class Store(ctx: Context) {
             put("createdAt", System.currentTimeMillis())
             put("tracks", JSONArray().apply { tracks.forEach { put(JSONObject().apply {
                 put("id", it.id); put("title", it.title); put("artist", it.artist); put("album", it.album)
-                put("uri", it.uri); put("durationMs", it.durationMs); put("addedAt", it.addedAt) }) } })
+                put("uri", it.uri); put("durationMs", it.durationMs); put("addedAt", it.addedAt); put("artworkUrl", it.artworkUrl); put("quality", it.quality) }) } })
             put("liked", JSONArray(liked.toList()))
             put("playlists", JSONArray().apply { playlists.forEach { put(JSONObject().apply {
                 put("id", it.id); put("name", it.name); put("trackIds", JSONArray(it.trackIds)) }) } })
@@ -61,7 +64,7 @@ class Store(ctx: Context) {
         val tracks = mutableListOf<Track>(); val ta = o.optJSONArray("tracks") ?: JSONArray()
         for (i in 0 until ta.length()) { val t = ta.getJSONObject(i)
             tracks += Track(t.optString("id"), t.optString("title", "Unknown"), t.optString("artist", "Unknown Artist"),
-                t.optString("album"), t.optString("uri"), t.optLong("durationMs"), t.optLong("addedAt")) }
+                t.optString("album"), t.optString("uri"), t.optLong("durationMs"), t.optLong("addedAt"), t.optString("artworkUrl"), t.optString("quality", "LOCAL")) }
         val liked = mutableSetOf<String>(); val la = o.optJSONArray("liked") ?: JSONArray()
         for (i in 0 until la.length()) liked += la.optString(i)
         val pls = mutableListOf<Playlist>(); val pa = o.optJSONArray("playlists") ?: JSONArray()

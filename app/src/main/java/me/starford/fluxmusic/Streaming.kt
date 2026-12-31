@@ -1,0 +1,77 @@
+package me.starford.fluxmusic
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/** Addon protocol replica of iOS: GET {base}/search?q= , GET {base}/stream/{id}?quality= */
+object Streaming {
+    private fun get(url: String): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 30000
+        c.setRequestProperty("Accept", "application/json")
+        c.setRequestProperty("User-Agent", "FluxMusic-Android")
+        return c.inputStream.bufferedReader().readText()
+    }
+    fun base(raw: String): String {
+        var s = raw.trim().trimEnd('/')
+        if (!s.startsWith("http")) s = "https://$s"
+        for (e in listOf("/manifest.json", "/manifest", "/search", "/stream"))
+            if (s.lowercase().endsWith(e)) s = s.dropLast(e.length).trimEnd('/')
+        return s
+    }
+    suspend fun search(addon: String, q: String): List<Track> = withContext(Dispatchers.IO) {
+        val b = base(addon)
+        val json = get("$b/search?q=" + URLEncoder.encode(q, "UTF-8"))
+        val arr: JSONArray = runCatching { JSONArray(json) }.getOrElse {
+            val o = JSONObject(json)
+            listOf("tracks", "data", "results", "items").firstNotNullOfOrNull { o.optJSONArray(it) } ?: JSONArray()
+        }
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id"); val title = o.optString("title")
+            if (id.isBlank() || title.isBlank()) null else Track(
+                id = "addon:$id", title = title,
+                artist = o.optString("artist", "Unknown Artist"), album = o.optString("album"),
+                uri = o.optString("streamURL").ifBlank { o.optString("streamUrl") },
+                durationMs = (o.optDouble("duration", 0.0) * 1000).toLong(),
+                artworkUrl = listOf("artwork", "artworkUrl", "cover", "image", "thumbnail")
+                    .firstNotNullOfOrNull { o.optString(it).takeIf { v -> v.startsWith("http") } } ?: "",
+                quality = when {
+                    (o.optInt("bitDepth") > 16) -> "HI-RES"
+                    o.optString("quality").isNotBlank() -> o.optString("quality").uppercase()
+                    else -> "STREAM"
+                })
+        }
+    }
+    suspend fun resolve(addon: String, track: Track, quality: String): Track = withContext(Dispatchers.IO) {
+        if (track.uri.startsWith("http")) return@withContext track
+        val id = track.id.removePrefix("addon:")
+        val json = get("${base(addon)}/stream/${URLEncoder.encode(id, "UTF-8")}?quality=$quality&atmos=none")
+        var o = JSONObject(json)
+        o.optJSONObject("stream")?.let { o = it }; o.optJSONObject("data")?.let { if (it.has("url")) o = it }
+        val url = listOf("url", "directUrl", "streamUrl", "downloadUrl", "mediaUrl")
+            .firstNotNullOfOrNull { o.optString(it).takeIf { v -> v.startsWith("http") } }
+            ?: error("Addon returned no stream")
+        val bd = o.optInt("bitDepth"); val codec = o.optString("codec").uppercase()
+        track.copy(uri = url, quality = when {
+            bd > 16 -> "HI-RES ${bd}-BIT"; codec.isNotBlank() -> codec; else -> track.quality })
+    }
+    suspend fun lyrics(track: Track): List<Pair<Long, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val q = URLEncoder.encode("${track.title} ${track.artist}", "UTF-8")
+            val arr = JSONArray(get("https://lrclib.net/api/search?q=$q"))
+            if (arr.length() == 0) return@runCatching emptyList()
+            val o = arr.getJSONObject(0)
+            val synced = o.optString("syncedLyrics")
+            if (synced.isNotBlank()) synced.lines().mapNotNull { line ->
+                val m = Regex("""\[(\d+):(\d+(?:\.\d+)?)\]\s?(.*)""").find(line) ?: return@mapNotNull null
+                ((m.groupValues[1].toLong() * 60 + m.groupValues[2].toDouble()) * 1000).toLong() to m.groupValues[3]
+            } else o.optString("plainLyrics").lines().filter { it.isNotBlank() }.map { 0L to it }
+        }.getOrDefault(emptyList())
+    }
+}

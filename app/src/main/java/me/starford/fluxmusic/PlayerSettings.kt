@@ -50,13 +50,18 @@ fun PlayerScreen(t: Track, prefs: Prefs, accent: Color, playing: Boolean, positi
         }
         if (!compact) {
             Spacer(Modifier.height(24.dp))
-            if (prefs.showLyricsLine && !minimal)
-                Text("♪ ${t.title}", color = accent, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (prefs.showLyricsLine && !minimal) {
+                var lines by remember(t.id) { mutableStateOf<List<Pair<Long,String>>>(emptyList()) }
+                LaunchedEffect(t.id) { lines = Streaming.lyrics(t) }
+                val cur = lines.lastOrNull { it.first <= position }?.second
+                    ?: lines.firstOrNull()?.second ?: "♪ ${t.title}"
+                Text(cur, color = accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             Text(t.title, fontWeight = FontWeight.Bold, fontSize = if (minimal) 26.sp else 23.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(t.artist + if (t.album.isNotBlank()) " • ${t.album}" else "",
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f))
-            if (prefs.showQualityBadge) Text("LOCAL FILE", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (prefs.showQualityBadge) Text(t.quality, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(18.dp))
         Slider(value = if (duration > 0) position.toFloat() / duration else 0f,
@@ -122,6 +127,13 @@ fun SettingsScreen(prefs: Prefs, accent: Color, onPrefs: (Prefs) -> Unit, onBack
         item { ChoiceRow("EQ preset", listOf("Flat", "Bass", "Vocal", "Treble", "Live"), prefs.eqPreset, accent) {
             onPrefs(prefs.copy(eqPreset = it)) } }
 
+        item { SectionTitle("Addons") }
+        item { OutlinedTextField(prefs.addonUrl, { onPrefs(prefs.copy(addonUrl = it)) },
+            label = { Text("Addon address") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) }
+        item { ChoiceRow("Audio quality", listOf("hi_res","lossless","high"), prefs.streamQuality, accent) {
+            onPrefs(prefs.copy(streamQuality = it)) } }
+        item { SwitchRow("Cellular streaming", prefs.cellularStreaming, accent) { onPrefs(prefs.copy(cellularStreaming = it)) } }
         item { SectionTitle("Library") }
         item { ActionRow(Icons.Filled.LibraryMusic, "Scan device music", accent, onScan) }
         item { ActionRow(Icons.Filled.FileOpen, "Import audio files", accent, onImportFiles) }
@@ -134,9 +146,7 @@ fun SettingsScreen(prefs: Prefs, accent: Color, onPrefs: (Prefs) -> Unit, onBack
         item { ActionRow(Icons.Filled.CloudDownload, "Restore from backup file", accent, onImport) }
 
         item { SectionTitle("About") }
-        item { Text("FluxMusic for Android 1.0.0 — Phase 1: local library player with the iOS layout language " +
-            "(Home, Explore, Library, Stats, Search), five player layouts and deep customization. " +
-            "Streaming addons, synced lyrics and Drive auto-backup are later phases.",
+        item { Text("FluxMusic for Android — replica of the iOS app: Home, Explore, Library, Stats, Search, addon streaming, synced lyrics, five player layouts, backup and deep customization.",
             Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), fontSize = 13.sp) }
     }
 }

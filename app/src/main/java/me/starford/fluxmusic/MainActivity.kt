@@ -30,6 +30,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.Image as CImage
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -89,7 +93,18 @@ fun FluxApp() {
     fun persist() { store.savePrefs(prefs); store.saveLibrary(tracks, liked, playlists, history, searches) }
     fun updatePrefs(p: Prefs) { prefs = p; store.savePrefs(p); player.setPlaybackSpeed(p.playbackSpeed) }
 
+    val scope = rememberCoroutineScope()
     fun play(track: Track, from: List<Track> = tracks) {
+        if (track.id.startsWith("addon:") && !track.uri.startsWith("http")) {
+            notice = "Loading stream…"
+            scope.launch { runCatching { Streaming.resolve(prefs.addonUrl, track, prefs.streamQuality) }
+                .onSuccess { play(it, from.map { t -> if (t.id == it.id) it else t }) }
+                .onFailure { notice = "Stream failed: ${it.message}" } }
+            return
+        }
+        if (track.id.startsWith("addon:") && tracks.none { it.id == track.id }) {
+            tracks = tracks + track; persist()
+        }
         queue = if (shuffle) from.shuffled() else from
         val start = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         player.setMediaItems(queue.map { t ->
@@ -234,10 +249,16 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
 }
 
 @Composable fun Artwork(track: Track, accent: Color, size: Dp, radius: Int) {
+    var bmp by remember(track.artworkUrl) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(track.artworkUrl) {
+        if (track.artworkUrl.startsWith("http")) bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { java.net.URL(track.artworkUrl).openStream().use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull() }
+    }
     Box(Modifier.size(size).clip(RoundedCornerShape(radius.dp))
         .background(Brush.linearGradient(listOf(accent, accent.copy(alpha = .35f)))),
         contentAlignment = Alignment.Center) {
-        Icon(Icons.Filled.MusicNote, null, tint = Color.White, modifier = Modifier.size(size * .45f))
+        if (bmp != null) CImage(bmp!!, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Icon(Icons.Filled.MusicNote, null, tint = Color.White, modifier = Modifier.size(size * .45f))
     }
 }
 
@@ -251,7 +272,7 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
             Text(t.artist + if (t.album.isNotBlank()) " • ${t.album}" else "", maxLines = 1,
                 overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f), fontSize = 13.sp)
-            if (prefs.showQualityBadge) Text("LOCAL • ${fmt(t.durationMs)}", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (prefs.showQualityBadge) Text("${t.quality} • ${fmt(t.durationMs)}", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         onLike?.let { IconButton(onClick = it) {
             Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Like", tint = if (liked) accent else MaterialTheme.colorScheme.onSurface) } }
@@ -263,7 +284,7 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
         Image(painterResource(R.drawable.flux_logo), null, Modifier.size(96.dp).clip(RoundedCornerShape(24.dp)))
         Spacer(Modifier.height(16.dp))
         Text("Your music, your phone", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Text("Scan this device or import audio files to start. Streaming addons arrive in a later phase — nothing here is faked.",
+        Text("Search streams instantly via your addon, or scan/import local music. Same FluxMusic as iOS.",
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f))
         Spacer(Modifier.height(16.dp))
         Button(onClick = onScan, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("Scan device music") }
@@ -303,7 +324,11 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
 
 @Composable fun ExploreScreen(tracks: List<Track>, prefs: Prefs, accent: Color, onPlay: (Track) -> Unit, onGenre: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
-        item { SectionTitle("Explore your library") }
+        item { SectionTitle("Explore") }
+        item { LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(listOf("Afrobeats","Amapiano","Chill","Dance","Electronic","Classical","Acoustic","Feel Good")) { g ->
+                FilterChip(selected=false, onClick={ onGenre(g) }, label={ Text(g) }) } } }
+        item { SectionTitle("Artists you love") }
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(tracks.map { it.artist }.distinct().take(12)) { artist ->
@@ -400,8 +425,17 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
 
 @Composable fun SearchScreen(query: String, onQuery: (String) -> Unit, tracks: List<Track>, searches: List<String>,
                           prefs: Prefs, accent: Color, onPlay: (Track) -> Unit, onRecent: (String) -> Unit) {
-    val results = if (query.isBlank()) emptyList() else tracks.filter {
+    val local = if (query.isBlank()) emptyList() else tracks.filter {
         it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true) }
+    var streamed by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(query) {
+        if (query.trim().length < 2) { streamed = emptyList(); return@LaunchedEffect }
+        delay(450); searching = true
+        streamed = runCatching { Streaming.search(prefs.addonUrl, query.trim()) }.getOrDefault(emptyList())
+        searching = false
+    }
+    val results = (streamed + local).distinctBy { it.id }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(query, onQuery, placeholder = { Text("Songs, artists, albums") },
             leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true,
@@ -413,7 +447,7 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
         }
         LazyColumn { items(results) { TrackRow(it, prefs, accent, false, { onPlay(it) }) } }
         if (query.isNotBlank() && results.isEmpty())
-            Text("No matches in your library yet.", Modifier.padding(20.dp))
+            Text(if (searching) "Searching addon…" else "No matches yet. Check Settings → Addons.", Modifier.padding(20.dp))
     }
 }
 
