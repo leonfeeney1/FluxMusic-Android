@@ -1,6 +1,6 @@
 # FluxMusic for Android
 
-Kotlin + Jetpack Compose + Media3 (ExoPlayer). Android replica of the FluxMusic / LastWave iOS app (latest iOS source audited).
+Kotlin + Jetpack Compose + Media3 (ExoPlayer). Android replica of the FluxMusic iOS app.
 
 ## Replica features (1.1.0)
 - Bottom bar **Home, Explore, Library, Stats, Search**, logo + profile header, mini-player, tab-label toggle.
@@ -25,4 +25,4 @@ Jam, Canvas, Artist World/Mix editor, Spotify/YouTube import, recognition, Drive
 JDK 17 + Android SDK 34: `./gradlew assembleDebug` or `codemagic.yaml`.
 
 Package `me.starford.fluxmusic` • 1.1.0 (4) • minSdk 21, targetSdk 34.
-GPL credit: based on LastWave by Clash Projects (iOS).
+GPL-3.0 licensed.

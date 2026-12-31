@@ -18,7 +18,7 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.*
 
-/** Replica screens ported from LastWave/FluxMusic iOS: detail pages, lyrics,
+/** Replica screens ported from FluxMusic iOS: detail pages, lyrics,
  *  downloads, podcasts, Wrapped story, history/liked/saved collections. */
 
 @Composable fun DetailHeader(title: String, subtitle: String, accent: Color, onBack: () -> Unit) {
