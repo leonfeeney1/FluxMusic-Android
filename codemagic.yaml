@@ -7,7 +7,12 @@ workflows:
     scripts:
       - name: Build debug APK
         script: |
-          yes | sdkmanager "platforms;android-35" "build-tools;35.0.0" || true
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          SDKMANAGER="$(find "$ANDROID_SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -1)"
+          echo "sdkmanager: $SDKMANAGER"
+          if [ -n "$SDKMANAGER" ]; then yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" || true; fi
+          chmod +x ./gradlew
           ./gradlew assembleDebug --stacktrace
     artifacts:
       - app/build/outputs/apk/**/*.apk
