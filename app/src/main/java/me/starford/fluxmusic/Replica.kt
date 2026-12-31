@@ -101,7 +101,7 @@ import java.util.*
         DetailHeader(t.title, t.artist + " • Lyrics", accent, onBack)
         if (loading) Text("Finding lyrics…", Modifier.padding(20.dp), color = accent)
         else if (lines.isEmpty()) Text("No lyrics found for this song yet.", Modifier.padding(20.dp))
-        else LazyColumn(state, Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp)) {
+        else LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(20.dp)) {
             itemsIndexed(lines) { i, (at, line) ->
                 Text(line.ifBlank { "♪" }, Modifier.fillMaxWidth()
                     .clickable { if (at > 0) onSeek(at) }.padding(vertical = 7.dp),
