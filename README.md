@@ -16,11 +16,11 @@ Kotlin + Jetpack Compose + Media3 (ExoPlayer). Phase 1 of the Android port of Fl
 Streaming addons (Tidal etc.), synced lyrics, Canvas, Google Drive auto-backup, widgets, Android Auto polish, downloads manager.
 
 ## Build
-Requires JDK 17 + Android SDK 35.
+Requires JDK 17 + Android SDK 34.
 ```
 ./gradlew assembleDebug
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 Or use the included `codemagic.yaml` (Android workflow) / any CI with JDK 17 + Android SDK.
 
-Package: `me.starford.fluxmusic` • Version 1.0.0 (1) • minSdk 26, targetSdk 35.
+Package: `me.starford.fluxmusic` • Version 1.0.1 (2) • minSdk 21 (Android 5.0+), targetSdk 34.

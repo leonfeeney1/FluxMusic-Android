@@ -9,7 +9,7 @@ workflows:
         script: |
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           SDKMANAGER="$(find "$ANDROID_SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -1)"
-          if [ -n "$SDKMANAGER" ]; then yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" || true; fi
+          if [ -n "$SDKMANAGER" ]; then yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" || true; fi
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
             echo "gradle-wrapper.jar missing, downloading Gradle 8.9"
             curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip

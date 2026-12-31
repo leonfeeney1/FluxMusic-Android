@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pre-API-26 launcher icon: adaptive icons (mipmap-anydpi-v26) do not exist
+     below Android 8, and an icon resource with no matching qualifier makes
+     old phones reject the APK as "package appears to be invalid". -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#05070D" />
+        </shape>
+    </item>
+    <item android:drawable="@drawable/flux_logo" />
+</layer-list>
