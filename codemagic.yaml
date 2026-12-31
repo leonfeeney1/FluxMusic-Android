@@ -8,10 +8,15 @@ workflows:
       - name: Build debug APK
         script: |
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
           SDKMANAGER="$(find "$ANDROID_SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -1)"
-          echo "sdkmanager: $SDKMANAGER"
           if [ -n "$SDKMANAGER" ]; then yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" || true; fi
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "gradle-wrapper.jar missing, downloading Gradle 8.9"
+            curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+            unzip -q -o /tmp/gradle.zip -d /tmp
+            export PATH="/tmp/gradle-8.9/bin:$PATH"
+            gradle wrapper --gradle-version 8.9
+          fi
           chmod +x ./gradlew
           ./gradlew assembleDebug --stacktrace
     artifacts:
