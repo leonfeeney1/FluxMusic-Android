@@ -8,5 +8,5 @@
             <solid android:color="#05070D" />
         </shape>
     </item>
-    <item android:drawable="@drawable/flux_logo" />
+    <item android:drawable="@drawable/flux_logo_real" />
 </layer-list>

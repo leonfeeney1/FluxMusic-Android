@@ -238,7 +238,7 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
 
 @Composable fun Header(prefs: Prefs, accent: Color, onSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(20.dp, 16.dp, 12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Image(painterResource(R.drawable.flux_logo), "FluxMusic logo", Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)))
+        Image(painterResource(R.drawable.flux_logo_real), "FluxMusic logo", Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("FluxMusic", fontWeight = FontWeight.Bold, fontSize = 24.sp)
@@ -281,7 +281,7 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
 
 @Composable fun EmptyState(onScan: () -> Unit, onImport: () -> Unit, accent: Color) {
     Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(painterResource(R.drawable.flux_logo), null, Modifier.size(96.dp).clip(RoundedCornerShape(24.dp)))
+        Image(painterResource(R.drawable.flux_logo_real), null, Modifier.size(96.dp).clip(RoundedCornerShape(24.dp)))
         Spacer(Modifier.height(16.dp))
         Text("Your music, your phone", fontWeight = FontWeight.Bold, fontSize = 20.sp)
         Text("Search streams instantly via your addon, or scan/import local music. Same FluxMusic as iOS.",
