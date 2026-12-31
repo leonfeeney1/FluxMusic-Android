@@ -5,7 +5,7 @@ workflows:
     environment:
       java: 17
     scripts:
-      - name: Build debug APK
+      - name: Build release APK
         script: |
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           SDKMANAGER="$(find "$ANDROID_SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -1)"
@@ -18,6 +18,6 @@ workflows:
             gradle wrapper --gradle-version 8.9
           fi
           chmod +x ./gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleRelease --stacktrace
     artifacts:
       - app/build/outputs/apk/**/*.apk
