@@ -23,8 +23,11 @@ fun PlayerScreen(t: Track, prefs: Prefs, accent: Color, playing: Boolean, positi
                  onLike: () -> Unit, onShuffle: () -> Unit, onRepeat: () -> Unit,
                  queue: List<Track>, onQueuePlay: (Track) -> Unit,
                  onLyrics: () -> Unit = {}, onArtist: () -> Unit = {}, onAlbum: () -> Unit = {},
-                 onDownload: () -> Unit = {}) {
-    val immersive = prefs.layout == PlayerLayout.Immersive
+                 onDownload: () -> Unit = {}, onQueueRemove: (Track) -> Unit = {},
+                 onQueueMove: (Track, Int) -> Unit = { _, _ -> }, onQueueClear: () -> Unit = {}) {
+    var canvas by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
+    val immersive = prefs.layout == PlayerLayout.Immersive || prefs.frameless
     val minimal = prefs.layout == PlayerLayout.Minimal
     val compact = prefs.layout == PlayerLayout.Compact
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -37,7 +40,8 @@ fun PlayerScreen(t: Track, prefs: Prefs, accent: Color, playing: Boolean, positi
             IconButton(onClick = onLike) { Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Like", tint = accent) }
         }
         Spacer(Modifier.height(if (compact) 8.dp else 20.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        if (canvas) CanvasArt(t, accent, prefs)
+        else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             when (prefs.layout) {
                 PlayerLayout.Vinyl -> Box(Modifier.size(280.dp).clip(CircleShape)
                     .background(Brush.radialGradient(listOf(Color.DarkGray, Color.Black))), contentAlignment = Alignment.Center) {
@@ -85,6 +89,9 @@ fun PlayerScreen(t: Track, prefs: Prefs, accent: Color, playing: Boolean, positi
             TextButton(onClick = { onSeekBy(5000) }) { Text("+5s", color = accent) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            IconButton(onClick = { canvas = !canvas }) {
+                Icon(Icons.Filled.Movie, "Canvas", tint = if (canvas) accent else MaterialTheme.colorScheme.onSurface) }
+            IconButton(onClick = { showQueue = !showQueue }) { Icon(Icons.Filled.QueueMusic, "Queue", tint = accent) }
             IconButton(onClick = onLyrics) { Icon(Icons.Filled.Lyrics, "Lyrics", tint = accent) }
             IconButton(onClick = onDownload) { Icon(Icons.Filled.Download, "Download", tint = accent) }
             IconButton(onClick = onArtist) { Icon(Icons.Filled.Person, "Go to artist", tint = accent) }
@@ -99,10 +106,26 @@ fun PlayerScreen(t: Track, prefs: Prefs, accent: Color, playing: Boolean, positi
         if (prefs.showQualityBadge) Text("Quality passport: " + t.quality + " • " + fmt(duration) +
             if (t.id.startsWith("download:")) " • Offline" else if (t.id.startsWith("addon:")) " • Addon stream" else " • Local",
             color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        if (queue.size > 1 && !minimal) {
-            SectionTitle("Up Next")
-            queue.filter { it.id != t.id }.take(10).forEach { q ->
-                TrackRow(q, prefs, accent, false, { onQueuePlay(q) }) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            TextButton(onClick = { TrackActions.addToPlaylist(t) }) { Text("Add to Playlist", color = accent) }
+            TextButton(onClick = { TrackActions.route("jam") }) { Text("Jam", color = accent) }
+            val ctx2 = androidx.compose.ui.platform.LocalContext.current
+            TextButton(onClick = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT,
+                        "\u201C${t.title}\u201D — ${t.artist}\nShared from FluxMusic") }
+                ctx2.startActivity(android.content.Intent.createChooser(send, "Share lyric card"))
+            }) { Text("Lyric Card", color = accent) }
+            TextButton(onClick = {
+                val intent = android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+                runCatching { ctx2.startActivity(intent) }
+            }) { Text("Output", color = accent) }
+        }
+        if (showQueue || (queue.size > 1 && !minimal)) {
+            QueueSheet(queue, t, prefs, accent, onQueuePlay, onQueueRemove, onQueueMove, onQueueClear)
+            Text("Long-press any song for Play Next, queue, playlist, download and Jam.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -195,8 +218,91 @@ fun SettingsScreen(prefs: Prefs, accent: Color, onPrefs: (Prefs) -> Unit, onBack
         item { Text("Sign in with the Google account you want in the Drive flow; until a client ID is set, Back up now exports a file you can save to Drive.",
             Modifier.padding(horizontal = 20.dp), fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f)) }
+        item { SectionTitle("Appearance mode") }
+        item { ChoiceRow("Mode", listOf("System","Light","Dark"), prefs.appearance, accent) {
+            onPrefs(prefs.copy(appearance = it, theme = if (it == "Light") AppTheme.White else AppTheme.Blue)) } }
+        item { ChoiceRow("App icon", listOf("Black","White","Blue"), prefs.appIcon, accent) {
+            onPrefs(prefs.copy(appIcon = it)) } }
+        item { SwitchRow("Frameless player", prefs.frameless, accent) { onPrefs(prefs.copy(frameless = it)) } }
+        item { SwitchRow("Gesture player", prefs.gesturePlayer, accent) { onPrefs(prefs.copy(gesturePlayer = it)) } }
+        item { SliderRow("Lyrics font size", prefs.lyricsFontSize.toFloat(), 14f, 28f, accent) {
+            onPrefs(prefs.copy(lyricsFontSize = it.toInt())) } }
+
+        item { SectionTitle("Audio") }
+        item { ChoiceRow("Between songs", listOf("Gapless","Crossfade","Automix"), prefs.transition, accent) {
+            onPrefs(prefs.copy(transition = it, automix = it == "Automix",
+                crossfadeSec = if (it == "Crossfade") 6 else 0)) } }
+        item { SwitchRow("Autoplay", prefs.autoplay, accent) { onPrefs(prefs.copy(autoplay = it)) } }
+        item { SwitchRow("Normalize volume", prefs.normalize, accent) { onPrefs(prefs.copy(normalize = it, loudness = it)) } }
+        item { ChoiceRow("Headphones", listOf("None","AirPods","Galaxy Buds","Sony WH-1000XM5","Generic"), prefs.headphones, accent) {
+            onPrefs(prefs.copy(headphones = it)) } }
+        item {
+            val bands = prefs.eqBands.split(",").map { it.toFloatOrNull() ?: 0f }
+                .let { if (it.size == 5) it else listOf(0f,0f,0f,0f,0f) }
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Text("Equalizer curve", fontWeight = FontWeight.SemiBold)
+                listOf("60 Hz","230 Hz","910 Hz","3.6 kHz","14 kHz").forEachIndexed { i, label ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.width(72.dp), fontSize = 12.sp)
+                        Slider(bands[i], { v ->
+                            val next = bands.toMutableList(); next[i] = v
+                            onPrefs(prefs.copy(eqBands = next.joinToString(",") { it.toInt().toString() },
+                                eqPreset = "Custom"))
+                        }, valueRange = -12f..12f, modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent))
+                        Text("${bands[i].toInt()} dB", fontSize = 12.sp, color = accent)
+                    }
+                }
+                Text("Lower the preamp if raised bands sound distorted.", fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
+            }
+        }
+        item { ChoiceRow("Recommendations", listOf("Auto","Spotify","YouTube Music"), prefs.recommendations, accent) {
+            onPrefs(prefs.copy(recommendations = it)) } }
+        item { ChoiceRow("Direct source", listOf("Off","Queue only","Always"), prefs.directSource, accent) {
+            onPrefs(prefs.copy(directSource = it)) } }
+
+        item { SectionTitle("Cache") }
+        item {
+            val ctx3 = androidx.compose.ui.platform.LocalContext.current
+            var cacheInfo by remember { mutableStateOf("") }
+            val store3 = remember { Store(ctx3) }
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Text(cacheInfo.ifBlank { "Played songs cache for instant replay." }, fontSize = 13.sp)
+                Row {
+                    TextButton(onClick = {
+                        cacheInfo = "Cache: ${store3.cacheBytes(ctx3) / 1048576} MB of ${prefs.cacheLimitMb} MB"
+                    }) { Text("Check size", color = accent) }
+                    TextButton(onClick = { store3.clearCache(ctx3); cacheInfo = "Cache cleared" }) {
+                        Text("Clear play cache", color = accent) }
+                }
+            }
+        }
+        item { ChoiceRow("Cache size limit (MB)", listOf("100","250","500","1000","2000"), prefs.cacheLimitMb.toString(), accent) {
+            onPrefs(prefs.copy(cacheLimitMb = it.toInt())) } }
+
+        item { SectionTitle("Scrobbling") }
+        item { OutlinedTextField(prefs.scrobbleUser, { onPrefs(prefs.copy(scrobbleUser = it)) },
+            label = { Text("Last.fm / ListenBrainz username") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) }
+        item { Text(if (prefs.scrobbleUser.isBlank()) "Add a username and plays are ready to scrobble."
+                    else "Scrobbling as ${prefs.scrobbleUser} — sign-in token still needed for live submission.",
+            Modifier.padding(horizontal = 20.dp), fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f)) }
+
+        item { SectionTitle("Updates") }
+        item {
+            var updateInfo by remember { mutableStateOf("Updates come from FluxMusic on GitHub.") }
+            val scope2 = rememberCoroutineScope()
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                Text(updateInfo, fontSize = 13.sp)
+                TextButton(onClick = { updateInfo = "Checking GitHub for updates…"
+                    scope2.launch { updateInfo = "Latest: " + Streaming.latestRelease() + " (this build 1.2.0)" }
+                }) { Text("Check for updates", color = accent) }
+            }
+        }
         item { SectionTitle("About") }
-        item { Text("FluxMusic for Android — replica of the iOS app: Home, Explore, Library, Stats, Search, addon streaming, synced lyrics, five player layouts, backup and deep customization.",
+        item { Text("FluxMusic for Android — one-on-one replica: Home, Explore, Library, Stats, Search, addon streaming, synced lyrics, Canvas, queue, Jam, Name a Song, import, podcasts, Wrapped, five player layouts, backup and deep customization. Version 1.2.0.",
             Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f), fontSize = 13.sp) }
     }
 }

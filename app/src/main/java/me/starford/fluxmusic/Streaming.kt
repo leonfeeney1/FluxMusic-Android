@@ -102,4 +102,29 @@ object Streaming {
             } else o.optString("plainLyrics").lines().filter { it.isNotBlank() }.map { 0L to it }
         }.getOrDefault(emptyList())
     }
+
+    /** Import a public playlist link (Spotify / Apple Music / YouTube) or a pasted
+     *  track list: read song titles off the public page, match each on the addon. */
+    suspend fun importLink(addon: String, input: String): List<Track> = withContext(Dispatchers.IO) {
+        val lines = if (input.trim().startsWith("http")) {
+            val html = runCatching { get(input.trim()) }.getOrDefault("")
+            val titles = Regex(""""(?:name|title)"\s*:\s*"([^"]{3,90})"""").findAll(html)
+                .map { it.groupValues[1] }.filter { !it.contains("http") }.distinct().take(40).toList()
+            val og = Regex("""property="og:title" content="([^"]+)"""").find(html)?.groupValues?.get(1)
+            (listOfNotNull(og) + titles).distinct()
+        } else input.lines().map { it.trim() }.filter { it.length > 2 }.take(60)
+        lines.flatMap { line ->
+            val clean = line.replace(Regex("\\s*[-|].*?(Spotify|Apple Music|YouTube).*$"), "").trim()
+            runCatching { search(addon, clean).take(1) }.getOrDefault(emptyList())
+        }.distinctBy { it.id }
+    }
+    suspend fun latestRelease(): String = withContext(Dispatchers.IO) {
+        runCatching {
+            val o = JSONObject(get("https://api.github.com/repos/leonfeeney1/FluxMusic-Android/releases/latest"))
+            o.optString("tag_name", "unknown") + " — " + o.optString("name")
+        }.getOrElse { "Check failed: ${it.message}" }
+    }
+    fun directTrack(url: String): Track = Track(
+        id = "direct:" + url.hashCode(), title = url.substringAfterLast('/').substringBefore('?')
+            .ifBlank { "Direct source" }, artist = "Direct source", album = "", uri = url, quality = "DIRECT")
 }

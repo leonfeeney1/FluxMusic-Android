@@ -75,6 +75,9 @@ fun FluxApp() {
     var playlists by remember { mutableStateOf(restored?.playlists ?: listOf(Playlist("favs", "Favourites"))) }
     var history by remember { mutableStateOf(restored?.history ?: emptyList()) }
     var searches by remember { mutableStateOf(restored?.searches ?: emptyList()) }
+    var savedAlbums by remember { mutableStateOf(store.loadSet("savedAlbums")) }
+    var savedArtists by remember { mutableStateOf(store.loadSet("savedArtists")) }
+    var playlistMenuFor by remember { mutableStateOf<Track?>(null) }
 
     val player = remember { PlayerHolder.get(ctx) }
     var current by remember { mutableStateOf<Track?>(null) }
@@ -121,6 +124,30 @@ fun FluxApp() {
         history = (listOf(PlayEvent(track.id, track.title, track.artist, System.currentTimeMillis())) + history).take(1000)
         store.saveLibrary(tracks, liked, playlists, history, searches)
     }
+    fun resolveThen(track: Track, act: (Track) -> Unit) {
+        if (track.id.startsWith("addon:") && !track.uri.startsWith("http")) {
+            scope.launch { runCatching { Streaming.resolve(prefs.addonUrl, track, prefs.streamQuality) }
+                .onSuccess(act).onFailure { notice = "Stream failed: ${it.message}" } }
+        } else act(track)
+    }
+    fun mediaItem(t: Track) = MediaItem.Builder().setUri(t.uri).setMediaId(t.id)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album).build()).build()
+    TrackActions.playNext = { t -> resolveThen(t) { r ->
+        val idx = queue.indexOfFirst { it.id == current?.id } + 1
+        queue = queue.toMutableList().apply { add(idx.coerceIn(0, size), r) }
+        if (player.mediaItemCount > 0) player.addMediaItem(idx.coerceIn(0, player.mediaItemCount), mediaItem(r))
+        notice = "Playing next: ${r.title}" } }
+    TrackActions.addToQueue = { t -> resolveThen(t) { r ->
+        queue = queue + r
+        if (player.mediaItemCount > 0) player.addMediaItem(mediaItem(r))
+        notice = "Added to queue: ${r.title}" } }
+    TrackActions.download = { t ->
+        notice = "Downloading…"
+        scope.launch { runCatching { Streaming.download(ctx, prefs.addonUrl, t, prefs.downloadQuality) }
+            .onSuccess { d -> tracks = (tracks + d).distinctBy { it.id }; persist(); notice = "Downloaded for offline" }
+            .onFailure { notice = "Download failed: ${it.message}" } } }
+    TrackActions.route = { route = it }
+    TrackActions.addToPlaylist = { playlistMenuFor = it }
     fun syncCurrent() {
         val id = player.currentMediaItem?.mediaId ?: return
         queue.firstOrNull { it.id == id }?.let { current = it }
@@ -164,13 +191,34 @@ fun FluxApp() {
     MaterialTheme(colorScheme = scheme, typography = Typography().let { t ->
         t.copy(bodyLarge = t.bodyLarge.copy(fontSize = 16.sp * prefs.fontScale),
                titleLarge = t.titleLarge.copy(fontSize = 22.sp * prefs.fontScale)) }) {
+        if (!prefs.onboarded) {
+            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(bg, surface))).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.weight(1f))
+                CImage(painterResource(R.drawable.flux_logo_real), "FluxMusic logo",
+                    Modifier.size(120.dp).clip(RoundedCornerShape(28.dp)))
+                Spacer(Modifier.height(24.dp))
+                Text("FluxMusic", fontWeight = FontWeight.Bold, fontSize = 36.sp)
+                Text("Home, Explore, Library, Stats and Search — streaming, synced lyrics, " +
+                    "five player layouts, Wrapped, Jam and deep customization, same as iOS.",
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .75f),
+                    modifier = Modifier.padding(top = 12.dp))
+                Spacer(Modifier.height(28.dp))
+                Button(onClick = { updatePrefs(prefs.copy(onboarded = true)) },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    shape = RoundedCornerShape(50)) { Text("Start listening", fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.weight(1f))
+            }
+            return@MaterialTheme
+        }
         Scaffold(
             containerColor = bg,
             bottomBar = {
                 Column {
                     current?.let { if (!showPlayer) MiniPlayer(it, playing, accent, prefs,
                         onToggle = { if (player.isPlaying) player.pause() else player.play(); playing = player.isPlaying },
-                        onNext = { player.seekToNext(); syncCurrent() }, onOpen = { showPlayer = true }) }
+                        onNext = { player.seekToNext(); syncCurrent() }, onOpen = { showPlayer = true },
+                        progress = if (duration > 0) position.toFloat() / duration else 0f) }
                     NavigationBar(containerColor = surface) {
                         listOf(Tab.Home to Icons.Filled.Home, Tab.Explore to Icons.Filled.Explore,
                             Tab.Library to Icons.Filled.LibraryMusic, Tab.Stats to Icons.Filled.BarChart,
@@ -201,9 +249,55 @@ fun FluxApp() {
                             scope.launch { runCatching { Streaming.download(ctx, prefs.addonUrl, current!!, prefs.downloadQuality) }
                                 .onSuccess { d -> tracks = (tracks + d).distinctBy { it.id }; persist(); notice = "Downloaded for offline" }
                                 .onFailure { notice = "Download failed: ${it.message}" } }
-                        })
+                        },
+                        onQueueRemove = { q ->
+                            val idx = queue.indexOfFirst { it.id == q.id }
+                            queue = queue.filter { it.id != q.id }
+                            if (idx >= 0 && idx < player.mediaItemCount) player.removeMediaItem(idx) },
+                        onQueueMove = { q, dir ->
+                            val idx = queue.indexOfFirst { it.id == q.id }
+                            val to = idx + dir
+                            if (idx >= 0 && to in queue.indices) {
+                                queue = queue.toMutableList().apply { removeAt(idx); add(to, q) }
+                                if (idx < player.mediaItemCount && to < player.mediaItemCount)
+                                    player.moveMediaItem(idx, to) } },
+                        onQueueClear = {
+                            val keep = current
+                            queue = listOfNotNull(keep)
+                            if (player.mediaItemCount > 0 && keep != null) {
+                                val idx = (0 until player.mediaItemCount)
+                                    .firstOrNull { player.getMediaItemAt(it).mediaId == keep.id } ?: 0
+                                player.removeMediaItems(0, idx)
+                                if (player.mediaItemCount > 1) player.removeMediaItems(1, player.mediaItemCount)
+                            } })
                     route == "lyrics" && current != null -> LyricsScreen(current!!, position, prefs, accent,
                         onBack = { route = null }, onSeek = { player.seekTo(it) })
+                    route?.startsWith("playlist:") == true -> {
+                        val pl = playlists.firstOrNull { it.id == route!!.removePrefix("playlist:") }
+                        if (pl == null) { route = null }
+                        else PlaylistDetailScreen(pl, tracks, liked, prefs, accent, { route = null },
+                            { t, q -> play(t, q) },
+                            { t -> liked = if (liked.contains(t.id)) liked - t.id else liked + t.id; persist() },
+                            { name -> playlists = playlists.map { if (it.id == pl.id) it.copy(name = name) else it }; persist() },
+                            { playlists = playlists.filter { it.id != pl.id }; persist(); route = null },
+                            { t -> playlists = playlists.map { if (it.id == pl.id) it.copy(trackIds = it.trackIds - t.id) else it }; persist() },
+                            { ids -> playlists = playlists.map { if (it.id == pl.id) it.copy(trackIds = ids) else it }; persist(); notice = "Order saved" })
+                    }
+                    route == "savedAlbums" -> SavedListScreen("album", savedAlbums, tracks, prefs, accent,
+                        { route = null }, { route = it },
+                        { name -> savedAlbums = if (savedAlbums.contains(name)) savedAlbums - name else savedAlbums + name
+                            store.saveSet("savedAlbums", savedAlbums) })
+                    route == "savedArtists" -> SavedListScreen("artist", savedArtists, tracks, prefs, accent,
+                        { route = null }, { route = it },
+                        { name -> savedArtists = if (savedArtists.contains(name)) savedArtists - name else savedArtists + name
+                            store.saveSet("savedArtists", savedArtists) })
+                    route == "jam" -> JamScreen(prefs, accent, current, { route = null }) { updatePrefs(it) }
+                    route == "recognition" -> RecognitionScreen(prefs, accent, { route = null },
+                        { q -> query = q; route = null; tab = Tab.Search })
+                    route == "import" -> ImportScreen(prefs, accent, { route = null },
+                        { imported -> tracks = (tracks + imported).distinctBy { it.id }; persist()
+                            notice = "Imported ${imported.size} songs" },
+                        { t -> play(t, listOf(t)) })
                     route == "wrapped" -> WrappedStory(history, tracks, prefs, accent) { route = null }
                     route == "podcasts" -> PodcastsScreen(prefs, accent, { route = null }) { t, q -> play(t, q) }
                     route == "history" -> HistoryScreen(history, tracks, liked, prefs, accent, { route = null },
@@ -252,6 +346,16 @@ fun FluxApp() {
                     }
                 }
             }
+            playlistMenuFor?.let { t ->
+                AlertDialog(onDismissRequest = { playlistMenuFor = null }, title = { Text("Add to playlist") },
+                    text = { Column { playlists.forEach { pl ->
+                        TextButton(onClick = {
+                            playlists = playlists.map { if (it.id == pl.id) it.copy(trackIds = (it.trackIds + t.id).distinct()) else it }
+                            if (tracks.none { it.id == t.id }) tracks = tracks + t
+                            persist(); notice = "Added to ${pl.name}"; playlistMenuFor = null
+                        }) { Text(pl.name) } } } },
+                    confirmButton = { TextButton(onClick = { playlistMenuFor = null }) { Text("Close") } })
+            }
         }
     }
 }
@@ -297,9 +401,12 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable fun TrackRow(t: Track, prefs: Prefs, accent: Color, liked: Boolean = false,
                        onClick: () -> Unit, onLike: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 20.dp, vertical = if (prefs.compactRows) 5.dp else 9.dp),
+    var menu by remember { mutableStateOf(false) }
+    Box {
+    Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = { menu = true }).padding(horizontal = 20.dp, vertical = if (prefs.compactRows) 5.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Artwork(t, accent, if (prefs.compactRows) 44.dp else 56.dp, prefs.cornerRadius / 2)
         Spacer(Modifier.width(14.dp))
@@ -311,6 +418,25 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
         }
         onLike?.let { IconButton(onClick = it) {
             Icon(if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Like", tint = if (liked) accent else MaterialTheme.colorScheme.onSurface) } }
+        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Song menu") }
+    }
+    DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DropdownMenuItem(text = { Text("Play Next") }, onClick = { menu = false; TrackActions.playNext(t) },
+            leadingIcon = { Icon(Icons.Filled.SkipNext, null) })
+        DropdownMenuItem(text = { Text("Add to Queue") }, onClick = { menu = false; TrackActions.addToQueue(t) },
+            leadingIcon = { Icon(Icons.Filled.QueueMusic, null) })
+        DropdownMenuItem(text = { Text("Add to Playlist") }, onClick = { menu = false; TrackActions.addToPlaylist(t) },
+            leadingIcon = { Icon(Icons.Filled.PlaylistAdd, null) })
+        DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; TrackActions.download(t) },
+            leadingIcon = { Icon(Icons.Filled.Download, null) })
+        DropdownMenuItem(text = { Text("Go to Artist") }, onClick = { menu = false; TrackActions.route("artist:" + t.artist) },
+            leadingIcon = { Icon(Icons.Filled.Person, null) })
+        if (t.album.isNotBlank()) DropdownMenuItem(text = { Text("Go to Album") },
+            onClick = { menu = false; TrackActions.route("album:" + t.album) },
+            leadingIcon = { Icon(Icons.Filled.Album, null) })
+        DropdownMenuItem(text = { Text("Start Jam") }, onClick = { menu = false; TrackActions.route("jam") },
+            leadingIcon = { Icon(Icons.Filled.Groups, null) })
+    }
     }
 }
 
@@ -334,7 +460,43 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
                         prefs: Prefs, accent: Color, onPlay: (Track) -> Unit,
                         onRoute: (String) -> Unit = {}, onPlayList: (Track, List<Track>) -> Unit = { t, _ -> onPlay(t) },
                         onScan: () -> Unit, onImport: () -> Unit) {
+    var charts by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var fresh by remember { mutableStateOf<List<Track>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        charts = runCatching { Streaming.search(prefs.addonUrl, "top hits") }.getOrDefault(emptyList())
+        fresh = runCatching { Streaming.search(prefs.addonUrl, "new music") }.getOrDefault(emptyList())
+    }
     LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            Text(when { hour < 12 -> "Good morning"; hour < 18 -> "Good afternoon"; else -> "Good evening" },
+                fontWeight = FontWeight.Bold, fontSize = 28.sp, modifier = Modifier.padding(20.dp, 10.dp, 20.dp, 2.dp))
+        }
+        if (tracks.isNotEmpty()) {
+            item { SectionTitle("Speed Dial") }
+            item {
+                val dial = (history.mapNotNull { h -> tracks.firstOrNull { it.id == h.trackId } } + tracks)
+                    .distinctBy { it.id }.take(6)
+                Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    dial.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { t ->
+                                Card(onClick = { onPlay(t) }, modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(prefs.cornerRadius.dp),
+                                    colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = .14f))) {
+                                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Artwork(t, accent, 44.dp, 10); Spacer(Modifier.width(10.dp))
+                                        Text(t.title, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
         if (tracks.isEmpty()) item { EmptyState(onScan, onImport, accent) }
         if (history.isNotEmpty()) {
             item { SectionTitle("Jump back in") }
@@ -360,6 +522,8 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
             val topPicks = tracks.filter { liked.contains(it.id) }.take(12)
             item { ShelfRow("Top Picks", topPicks, prefs, accent, onPlayList) { onRoute("liked") } }
         }
+        if (charts.isNotEmpty()) item { ShelfRow("Top Charts", charts.take(12), prefs, accent, onPlayList) }
+        if (fresh.isNotEmpty()) item { ShelfRow("New Releases", fresh.take(12), prefs, accent, onPlayList) }
         item { SectionTitle("Find Your Mood") }
         item { LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(listOf("Chill","Energy","Focus","Party","Romance","Workout","Sad","Happy")) { m ->
@@ -393,6 +557,23 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
                 Icon(Icons.Filled.Podcasts, null); Spacer(Modifier.width(6.dp)); Text("Podcasts") }
             OutlinedButton(onClick = { onGenre("top hits 2026") }) { Text("Top Charts") }
             OutlinedButton(onClick = { onGenre("new music friday") }) { Text("New Music") }
+        } }
+        item { SectionTitle("Infinite Radio") }
+        item { LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(listOf("Afrobeats Radio","Amapiano Radio","Chill Radio","Dance Radio","Throwback Radio","Focus Radio")) { station ->
+                Card(onClick = { onGenre(station.removeSuffix(" Radio")) }, shape = RoundedCornerShape(prefs.cornerRadius.dp),
+                    colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = .16f))) {
+                    Column(Modifier.padding(18.dp).width(150.dp)) {
+                        Icon(Icons.Filled.Radio, null, tint = accent); Spacer(Modifier.height(10.dp))
+                        Text(station, fontWeight = FontWeight.Bold)
+                        Text("Endless stations built from what you love.", fontSize = 12.sp)
+                    }
+                }
+            } } }
+        item { Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { onRoute("jam") }) { Icon(Icons.Filled.Groups, null); Spacer(Modifier.width(6.dp)); Text("Jam") }
+            OutlinedButton(onClick = { onRoute("recognition") }) { Icon(Icons.Filled.Mic, null); Spacer(Modifier.width(6.dp)); Text("Name a Song") }
+            OutlinedButton(onClick = { onRoute("import") }) { Icon(Icons.Filled.UploadFile, null); Spacer(Modifier.width(6.dp)); Text("Import") }
         } }
         item { SectionTitle("Artists you love") }
         item {
@@ -428,10 +609,11 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
             ActionRow(Icons.Filled.Download, "Downloads (${tracks.count { it.id.startsWith("download:") }})", accent) { onRoute("downloads") }
             ActionRow(Icons.Filled.History, "History", accent) { onRoute("history") }
             ActionRow(Icons.Filled.Podcasts, "Podcasts", accent) { onRoute("podcasts") }
-            ActionRow(Icons.Filled.Album, "Saved Albums (${tracks.map { it.album }.filter { it.isNotBlank() }.distinct().size})", accent) {
-                tracks.firstOrNull { it.album.isNotBlank() }?.let { onRoute("album:" + it.album) } }
-            ActionRow(Icons.Filled.Person, "Saved Artists (${tracks.map { it.artist }.distinct().size})", accent) {
-                tracks.firstOrNull()?.let { onRoute("artist:" + it.artist) } }
+            ActionRow(Icons.Filled.Album, "Saved Albums", accent) { onRoute("savedAlbums") }
+            ActionRow(Icons.Filled.Person, "Saved Artists", accent) { onRoute("savedArtists") }
+            ActionRow(Icons.Filled.Groups, "Jam", accent) { onRoute("jam") }
+            ActionRow(Icons.Filled.Mic, "Name a Song", accent) { onRoute("recognition") }
+            ActionRow(Icons.Filled.UploadFile, "Import Playlist", accent) { onRoute("import") }
         } }
         item { Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(newName, { newName = it }, label = { Text("New playlist") }, modifier = Modifier.weight(1f), singleLine = true)
@@ -442,7 +624,7 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
         items(playlists) { pl ->
             val plTracks = pl.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
             Column {
-                Row(Modifier.fillMaxWidth().clickable { plTracks.firstOrNull()?.let(onPlay) }.padding(20.dp, 12.dp, 20.dp, 4.dp),
+                Row(Modifier.fillMaxWidth().clickable { onRoute("playlist:" + pl.id) }.padding(20.dp, 12.dp, 20.dp, 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.PlaylistPlay, null, tint = accent); Spacer(Modifier.width(10.dp))
                     Text("${pl.name}  •  ${plTracks.size}", fontWeight = FontWeight.Bold)
@@ -507,6 +689,7 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
                 Text("${e.value.size} plays", color = accent, fontSize = 13.sp)
             }
         }
+        item { StatsExtras(history, tracks, prefs, accent) }
         item { SectionTitle("Top artists") }
         items(topArtists) { e ->
             Row(Modifier.padding(20.dp, 7.dp)) { Text(e.key, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
@@ -533,7 +716,13 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
         streamed = runCatching { Streaming.search(prefs.addonUrl, query.trim()) }.getOrDefault(emptyList())
         searching = false
     }
-    val results = (streamed + local).distinctBy { it.id }
+    var filter by remember { mutableStateOf("All") }
+    val allResults = (streamed + local).distinctBy { it.id }
+    val results = when (filter) {
+        "Artists" -> allResults.distinctBy { it.artist.lowercase() }
+        "Albums" -> allResults.filter { it.album.isNotBlank() }.distinctBy { it.album.lowercase() }
+        else -> allResults
+    }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(query, onQuery, placeholder = { Text("Songs, artists, albums") },
             leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true,
@@ -543,14 +732,36 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
             searches.forEach { s -> Row(Modifier.fillMaxWidth().clickable { onRecent(s) }.padding(20.dp, 8.dp)) {
                 Icon(Icons.Filled.History, null, tint = accent); Spacer(Modifier.width(12.dp)); Text(s) } }
         }
-        LazyColumn { items(results) { TrackRow(it, prefs, accent, false, { onPlay(it) }) } }
+        if (query.isNotBlank()) Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("All","Songs","Artists","Albums").forEach { f ->
+                FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f) },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent, selectedLabelColor = Color.White)) }
+        }
+        LazyColumn {
+            if (query.isNotBlank() && results.isNotEmpty()) {
+                item { SectionTitle("Top Result") }
+                item { val t = results.first()
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp).clickable { onPlay(t) },
+                        shape = RoundedCornerShape(prefs.cornerRadius.dp),
+                        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = .16f))) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Artwork(t, accent, 72.dp, prefs.cornerRadius / 2); Spacer(Modifier.width(14.dp))
+                            Column { Text(t.title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Text(t.artist, fontSize = 14.sp)
+                                Text("Song", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    } }
+                item { SectionTitle("Songs") }
+            }
+            items(results) { TrackRow(it, prefs, accent, false, { onPlay(it) }) }
+        }
         if (query.isNotBlank() && results.isEmpty())
             Text(if (searching) "Searching addon…" else "No matches yet. Check Settings → Addons.", Modifier.padding(20.dp))
     }
 }
 
 @Composable fun MiniPlayer(t: Track, playing: Boolean, accent: Color, prefs: Prefs,
-                        onToggle: () -> Unit, onNext: () -> Unit, onOpen: () -> Unit) {
+                        onToggle: () -> Unit, onNext: () -> Unit, onOpen: () -> Unit, progress: Float = 0f) {
     Card(Modifier.fillMaxWidth().padding(12.dp, 6.dp).clickable { onOpen() },
         shape = RoundedCornerShape(prefs.cornerRadius.dp),
         colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = if (prefs.glass) .18f else .1f))) {
@@ -561,5 +772,9 @@ fun scanDevice(ctx: android.content.Context): List<Track> {
             IconButton(onClick = onToggle) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/Pause", tint = accent) }
             IconButton(onClick = onNext) { Icon(Icons.Filled.SkipNext, "Next", tint = accent) }
         }
+        LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(3.dp),
+            color = accent, trackColor = accent.copy(alpha = .2f))
+        Spacer(Modifier.height(8.dp))
     }
 }

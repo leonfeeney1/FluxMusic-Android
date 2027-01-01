@@ -21,6 +21,12 @@ class Store(ctx: Context) {
         put("playerBackground", p.playerBackground); put("coverMotion", p.coverMotion); put("loudness", p.loudness)
         put("wifiQuality", p.wifiQuality); put("downloadQuality", p.downloadQuality)
         put("driveClientId", p.driveClientId); put("autoBackup", p.autoBackup)
+        put("appearance", p.appearance); put("transition", p.transition); put("autoplay", p.autoplay)
+        put("normalize", p.normalize); put("cacheLimitMb", p.cacheLimitMb); put("scrobbleUser", p.scrobbleUser)
+        put("headphones", p.headphones); put("eqBands", p.eqBands); put("appIcon", p.appIcon)
+        put("recommendations", p.recommendations); put("directSource", p.directSource)
+        put("frameless", p.frameless); put("gesturePlayer", p.gesturePlayer)
+        put("lyricsFontSize", p.lyricsFontSize); put("jamName", p.jamName); put("onboarded", p.onboarded)
     }.toString()).apply()
 
     fun loadPrefs(): Prefs {
@@ -41,7 +47,15 @@ class Store(ctx: Context) {
             playerBackground = o.optString("playerBackground", "Artwork"), coverMotion = o.optBoolean("coverMotion", true),
             loudness = o.optBoolean("loudness"), wifiQuality = o.optString("wifiQuality", "lossless"),
             downloadQuality = o.optString("downloadQuality", "lossless"), driveClientId = o.optString("driveClientId"),
-            autoBackup = o.optBoolean("autoBackup", true))
+            autoBackup = o.optBoolean("autoBackup", true),
+            appearance = o.optString("appearance", "Dark"), transition = o.optString("transition", "Gapless"),
+            autoplay = o.optBoolean("autoplay", true), normalize = o.optBoolean("normalize"),
+            cacheLimitMb = o.optInt("cacheLimitMb", 500), scrobbleUser = o.optString("scrobbleUser"),
+            headphones = o.optString("headphones", "None"), eqBands = o.optString("eqBands", "0,0,0,0,0"),
+            appIcon = o.optString("appIcon", "Black"), recommendations = o.optString("recommendations", "Auto"),
+            directSource = o.optString("directSource", "Always"), frameless = o.optBoolean("frameless"),
+            gesturePlayer = o.optBoolean("gesturePlayer", true), lyricsFontSize = o.optInt("lyricsFontSize", 19),
+            jamName = o.optString("jamName"), onboarded = o.optBoolean("onboarded"))
         }.getOrDefault(Prefs())
     }
 
@@ -90,6 +104,12 @@ class Store(ctx: Context) {
     }.getOrNull()
 
     fun loadImported(): Imported? = sp.getString("backup", null)?.let { parseImport(it) }
+    fun loadSet(key: String): Set<String> = sp.getStringSet(key, emptySet())?.toSet() ?: emptySet()
+    fun saveSet(key: String, v: Set<String>) = sp.edit().putStringSet(key, v).apply()
+    fun cacheBytes(ctx: android.content.Context): Long =
+        listOf(ctx.cacheDir, java.io.File(ctx.filesDir, "downloads")).sumOf { d ->
+            d.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+    fun clearCache(ctx: android.content.Context) { ctx.cacheDir.deleteRecursively() }
 }
 
 inline fun <reified T : Enum<T>> enumOr(name: String, fallback: T): T =

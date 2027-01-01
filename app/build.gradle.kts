@@ -1,6 +1,6 @@
 plugins{id("com.android.application");id("org.jetbrains.kotlin.android");id("org.jetbrains.kotlin.plugin.compose")}
 android{namespace="me.starford.fluxmusic";compileSdk=34
- defaultConfig{applicationId="me.starford.fluxmusic";minSdk=21;targetSdk=34;versionCode=5;versionName="1.1.1"}
+ defaultConfig{applicationId="me.starford.fluxmusic";minSdk=21;targetSdk=34;versionCode=6;versionName="1.2.0"}
  // v1 (JAR) signing too: Android 5/6 (API 21-23) reject v2-only APKs as "package invalid"
  signingConfigs{getByName("debug"){enableV1Signing=false;enableV2Signing=true;enableV3Signing=true}}
  buildTypes{release{isMinifyEnabled=false;signingConfig=signingConfigs.getByName("debug")}}

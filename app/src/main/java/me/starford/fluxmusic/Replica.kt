@@ -53,6 +53,15 @@ import java.util.*
                 OutlinedButton(onClick = { all.shuffled().firstOrNull()?.let { onPlay(it, all.shuffled()) } }, enabled = all.isNotEmpty()) {
                     Icon(Icons.Filled.Shuffle, null); Spacer(Modifier.width(6.dp)); Text("Shuffle") }
                 OutlinedButton(onClick = { onSearch(name) }) { Text("Search") }
+                val ctxS = androidx.compose.ui.platform.LocalContext.current
+                val storeS = remember { Store(ctxS) }
+                val keyS = if (kind == "artist") "savedArtists" else "savedAlbums"
+                var savedS by remember(name) { mutableStateOf(storeS.loadSet(keyS).contains(name)) }
+                OutlinedButton(onClick = {
+                    val cur = storeS.loadSet(keyS)
+                    storeS.saveSet(keyS, if (savedS) cur - name else cur + name); savedS = !savedS
+                }) { Icon(if (savedS) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null)
+                    Spacer(Modifier.width(6.dp)); Text(if (savedS) "Saved" else "Save") }
             }
         }
         if (loading) item { Text("Loading from addon…", Modifier.padding(20.dp), color = accent) }
@@ -105,7 +114,7 @@ import java.util.*
             itemsIndexed(lines) { i, (at, line) ->
                 Text(line.ifBlank { "♪" }, Modifier.fillMaxWidth()
                     .clickable { if (at > 0) onSeek(at) }.padding(vertical = 7.dp),
-                    fontSize = if (i == currentIdx) 24.sp else 19.sp,
+                    fontSize = if (i == currentIdx) (prefs.lyricsFontSize + 5).sp else prefs.lyricsFontSize.sp,
                     fontWeight = if (i == currentIdx) FontWeight.Bold else FontWeight.SemiBold,
                     color = if (i == currentIdx) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = if (i < currentIdx) .45f else .8f))
             }
